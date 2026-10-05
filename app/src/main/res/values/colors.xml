@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFFFF</color>
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+    <!-- Marca: violeta de Negocios y naranja del Market (los del sitio). -->
+    <color name="brand_violet">#FF6D3FD1</color>
+    <color name="brand_orange">#FFFF6A00</color>
+    <color name="ink">#FF1C1730</color>
+</resources>
