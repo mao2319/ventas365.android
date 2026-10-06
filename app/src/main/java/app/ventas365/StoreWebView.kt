@@ -37,6 +37,9 @@ interface WebHost {
     fun pickFiles(intent: Intent, callback: ValueCallback<Array<Uri>>)
     fun signInWithGoogle()
     fun shareText(title: String, text: String)
+
+    /** La persona cambió de idioma desde el encabezado del sitio. */
+    fun languageChanged(language: AppLanguage)
 }
 
 /**
@@ -61,6 +64,7 @@ class StoreWebView(context: Context, private val host: WebHost) {
         private set
 
     private var section: Section? = null
+    private var language: AppLanguage? = null
     private var clearHistoryOnLoad = false
 
     // Pagos (Wompi): el checkout salta por páginas del banco y vuelve al
@@ -88,13 +92,24 @@ class StoreWebView(context: Context, private val host: WebHost) {
         }
     }
 
-    /** Abre la sección; si ya estaba abierta, se queda donde el usuario la dejó. */
-    fun open(target: Section) {
-        if (section == target && !failed) return
+    /**
+     * Abre la sección; si ya estaba abierta en ese idioma, se queda donde el
+     * usuario la dejó.
+     */
+    fun open(target: Section, inLanguage: AppLanguage) {
+        if (section == target && language == inLanguage && !failed) return
         section = target
+        language = inLanguage
         clearHistoryOnLoad = true
         failed = false
-        view.loadUrl(BuildConfig.BASE_URL + target.path)
+        view.loadUrl(sectionUrl(target, inLanguage))
+    }
+
+    // El idioma va en la ruta (/en) y además en ?idioma=, que le dice al sitio
+    // que esa es la elección de la persona (reemplaza la que tuviera guardada).
+    private fun sectionUrl(target: Section, inLanguage: AppLanguage): String {
+        val path = (inLanguage.urlPrefix + target.path).trimEnd('/')
+        return "${BuildConfig.BASE_URL}${path.ifEmpty { "/" }}?idioma=${inLanguage.code}"
     }
 
     /** @return false si ya no hay a dónde retroceder dentro del sitio. */
@@ -107,7 +122,11 @@ class StoreWebView(context: Context, private val host: WebHost) {
     fun reload() {
         failed = false
         val current = section
-        if (view.url.isNullOrBlank() && current != null) view.loadUrl(BuildConfig.BASE_URL + current.path) else view.reload()
+        if (view.url.isNullOrBlank() && current != null) {
+            view.loadUrl(sectionUrl(current, language ?: AppLanguage.ES))
+        } else {
+            view.reload()
+        }
     }
 
     fun deliverGoogleCredential(idToken: String) = dispatch("ventas365-google-credential", "credential", idToken)
@@ -173,6 +192,16 @@ class StoreWebView(context: Context, private val host: WebHost) {
             if (clearHistoryOnLoad) {
                 clearHistoryOnLoad = false
                 view.clearHistory()
+            }
+            // El selector de idioma del sitio recarga en la otra dirección
+            // (/en o sin prefijo): la app toma ese idioma como el elegido.
+            val uri = url?.let(Uri::parse)
+            if (isSite(uri) && !failed) {
+                val shown = AppLanguage.fromPath(uri?.path)
+                if (shown != language) {
+                    language = shown
+                    host.languageChanged(shown)
+                }
             }
         }
 

@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity(), WebHost {
     // Un solo WebView para toda la vida de la actividad: volver al inicio y
     // entrar otra vez a la misma sección no recarga la página.
     private val web by lazy { StoreWebView(this, this) }
+    private val languages by lazy { LanguageStore(this) }
 
     private var pendingPermission: ((Boolean) -> Unit)? = null
     private val permissionLauncher =
@@ -87,10 +88,11 @@ class MainActivity : ComponentActivity(), WebHost {
             Ventas365Theme {
                 var section by rememberSaveable { mutableStateOf<Section?>(null) }
                 val current = section
+                val language = languages.current
                 if (current == null) {
-                    HomeScreen(onOpen = { section = it })
+                    HomeScreen(language = language, onLanguage = languages::select, onOpen = { section = it })
                 } else {
-                    WebScreen(web = web, section = current, onExit = { section = null })
+                    WebScreen(web = web, section = current, language = language, onExit = { section = null })
                 }
             }
         }
@@ -149,6 +151,8 @@ class MainActivity : ComponentActivity(), WebHost {
         startActivity(Intent.createChooser(send, title.ifBlank { null }))
     }
 
+    override fun languageChanged(language: AppLanguage) = languages.select(language)
+
     override fun onDestroy() {
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null
@@ -157,8 +161,8 @@ class MainActivity : ComponentActivity(), WebHost {
 }
 
 @Composable
-private fun WebScreen(web: StoreWebView, section: Section, onExit: () -> Unit) {
-    LaunchedEffect(section) { web.open(section) }
+private fun WebScreen(web: StoreWebView, section: Section, language: AppLanguage, onExit: () -> Unit) {
+    LaunchedEffect(section, language) { web.open(section, language) }
     // Atrás retrocede dentro del sitio; en su primera página vuelve al inicio de la app.
     BackHandler { if (!web.goBack()) onExit() }
 
@@ -184,6 +188,6 @@ private fun WebScreen(web: StoreWebView, section: Section, onExit: () -> Unit) {
                 trackColor = ComposeColor.Transparent,
             )
         }
-        if (web.failed) OfflineScreen(onRetry = web::reload, onHome = onExit)
+        if (web.failed) OfflineScreen(strings = language.strings, onRetry = web::reload, onHome = onExit)
     }
 }
