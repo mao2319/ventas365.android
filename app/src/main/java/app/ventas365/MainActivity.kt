@@ -1,13 +1,16 @@
 package app.ventas365
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
@@ -67,6 +70,9 @@ class MainActivity : ComponentActivity(), WebHost {
             callback?.invoke(result.values.any { it })
         }
 
+    // Sección pedida desde fuera (al tocar un aviso de Domicilios).
+    private var requestedSection by mutableStateOf<Section?>(null)
+
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
     private val fileLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -84,9 +90,17 @@ class MainActivity : ComponentActivity(), WebHost {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
+        requestedSection = sectionFrom(intent)
         setContent {
             Ventas365Theme {
                 var section by rememberSaveable { mutableStateOf<Section?>(null) }
+                val requested = requestedSection
+                LaunchedEffect(requested) {
+                    if (requested != null) {
+                        section = requested
+                        requestedSection = null
+                    }
+                }
                 val current = section
                 val language = languages.current
                 if (current == null) {
@@ -97,6 +111,50 @@ class MainActivity : ComponentActivity(), WebHost {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        sectionFrom(intent)?.let { requestedSection = it }
+    }
+
+    private fun sectionFrom(intent: Intent?): Section? =
+        intent?.getStringExtra(CourierService.EXTRA_SECTION)?.let { name -> Section.entries.firstOrNull { it.name == name } }
+
+    override fun onResume() {
+        super.onResume()
+        inForeground = true
+    }
+
+    override fun onPause() {
+        inForeground = false
+        super.onPause()
+    }
+
+    // --- Domicilios ---
+
+    override fun startCourierShift(shift: ShiftConfig) {
+        val location = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        requestPermissions(location) { granted ->
+            if (!granted) return@requestPermissions
+            // Avisos (Android 13+): si los niega, el turno sigue igual.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { CourierService.start(this, shift) }
+            } else {
+                CourierService.start(this, shift)
+            }
+        }
+    }
+
+    override fun stopCourierShift() = CourierService.stop(this)
+
+    override fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun vibrate(pattern: String) = CourierService.vibrate(this, pattern)
+
+    override fun notify(title: String, body: String) = CourierService.notify(this, title, body)
 
     override fun requestPermissions(permissions: Array<String>, onResult: (granted: Boolean) -> Unit) {
         val alreadyGranted = permissions.any {
@@ -152,6 +210,13 @@ class MainActivity : ComponentActivity(), WebHost {
     }
 
     override fun languageChanged(language: AppLanguage) = languages.select(language)
+
+    companion object {
+        /** El servicio del turno solo notifica cuando la app no está a la vista. */
+        @Volatile
+        var inForeground = false
+            private set
+    }
 
     override fun onDestroy() {
         pendingFiles?.onReceiveValue(null)

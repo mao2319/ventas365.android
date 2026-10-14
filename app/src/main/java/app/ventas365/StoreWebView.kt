@@ -25,10 +25,11 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
-/** Las dos entradas de la app: cada una abre su parte del sitio. */
+/** Las entradas de la app: cada una abre su parte del sitio. */
 enum class Section(val path: String) {
     MARKET("/"),
     NEGOCIOS("/negocios"),
+    DOMICILIOS("/domicilios"),
 }
 
 /** Lo que el WebView necesita de la actividad (permisos, selector de archivos, cuentas). */
@@ -40,6 +41,19 @@ interface WebHost {
 
     /** La persona cambió de idioma desde el encabezado del sitio. */
     fun languageChanged(language: AppLanguage)
+
+    /** Domicilios: el domiciliario se conectó (ubicación y avisos en segundo plano). */
+    fun startCourierShift(shift: ShiftConfig)
+
+    fun stopCourierShift()
+
+    /** Pantalla encendida mientras hay pedidos en curso. */
+    fun keepScreenOn(on: Boolean)
+
+    /** Vibración y avisos locales que pide la página de Domicilios. */
+    fun vibrate(pattern: String)
+
+    fun notify(title: String, body: String)
 }
 
 /**
@@ -279,6 +293,37 @@ class StoreWebView(context: Context, private val host: WebHost) {
                 val body = listOfNotNull(text, url).filter { it.isNotBlank() }.joinToString("\n")
                 if (body.isNotBlank()) host.shareText(title.orEmpty(), body)
             }
+        }
+
+        // --- Domicilios (ver utils/courierNative.ts en el sitio) ---
+
+        @JavascriptInterface
+        fun courierStart(token: String?, supabaseUrl: String?, anonKey: String?, language: String?) {
+            val shift = ShiftConfig.of(token, supabaseUrl, anonKey, language) ?: return
+            view.post { if (isSite(view.url?.let(Uri::parse))) host.startCourierShift(shift) }
+        }
+
+        @JavascriptInterface
+        fun courierStop() {
+            view.post { if (isSite(view.url?.let(Uri::parse))) host.stopCourierShift() }
+        }
+
+        @JavascriptInterface
+        fun keepAwake(on: Boolean) {
+            view.post { if (isSite(view.url?.let(Uri::parse))) host.keepScreenOn(on) }
+        }
+
+        @JavascriptInterface
+        fun vibrate(pattern: String?) {
+            view.post { if (isSite(view.url?.let(Uri::parse))) host.vibrate(pattern.orEmpty()) }
+        }
+
+        @JavascriptInterface
+        fun notify(title: String?, body: String?) {
+            val safeTitle = title.orEmpty().take(120)
+            val safeBody = body.orEmpty().take(400)
+            if (safeTitle.isBlank()) return
+            view.post { if (isSite(view.url?.let(Uri::parse))) host.notify(safeTitle, safeBody) }
         }
     }
 

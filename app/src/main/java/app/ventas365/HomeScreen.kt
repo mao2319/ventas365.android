@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.ventas365.ui.theme.BrandGreen
 import app.ventas365.ui.theme.BrandOrange
 import app.ventas365.ui.theme.BrandViolet
 import app.ventas365.ui.theme.Ink
@@ -50,7 +51,7 @@ import app.ventas365.ui.theme.InkMuted
 import app.ventas365.ui.theme.Paper
 import app.ventas365.ui.theme.Ventas365Theme
 
-/** Inicio de la app: las dos formas de usar Ventas365. */
+/** Inicio de la app: las formas de usar Ventas365 (comprar, vender, repartir). */
 @Composable
 fun HomeScreen(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onOpen: (Section) -> Unit) {
     val strings = language.strings
@@ -112,6 +113,15 @@ fun HomeScreen(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onOpen:
                 icon = R.drawable.ic_negocios,
                 accent = BrandViolet,
                 onClick = { onOpen(Section.NEGOCIOS) },
+            )
+            Spacer(Modifier.height(14.dp))
+            SectionCard(
+                title = strings.couriersTitle,
+                description = strings.couriersDescription,
+                openLabel = strings.open,
+                icon = R.drawable.ic_domicilios,
+                accent = BrandGreen,
+                onClick = { onOpen(Section.DOMICILIOS) },
             )
         }
     }
