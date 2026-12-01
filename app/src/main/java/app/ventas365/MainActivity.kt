@@ -46,6 +46,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.lifecycleScope
+import app.ventas365.courier.CourierHub
+import app.ventas365.market.MarketHub
 import app.ventas365.ui.theme.BrandViolet
 import app.ventas365.ui.theme.Ventas365Theme
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -105,6 +107,21 @@ class MainActivity : ComponentActivity(), WebHost {
                 val language = languages.current
                 if (current == null) {
                     HomeScreen(language = language, onLanguage = languages::select, onOpen = { section = it })
+                } else if (current == Section.MARKET) {
+                    // Market nativo (como la app iOS): el pedido se arma en la app.
+                    MarketHub(language = language, onLanguage = languages::select, onExit = { section = null })
+                } else if (current == Section.DOMICILIOS) {
+                    // Domicilios nativo: disponibles, recoger, entregar e historial.
+                    CourierHub(
+                        language = language,
+                        onStartShift = ::startCourierShift,
+                        onStopShift = ::stopCourierShift,
+                        onOpenWeb = { path ->
+                            // El registro (datos, foto y documento) se hace en el sitio.
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.BASE_URL + language.urlPrefix + path))) }
+                        },
+                        onExit = { section = null },
+                    )
                 } else {
                     WebScreen(web = web, section = current, language = language, onExit = { section = null })
                 }
