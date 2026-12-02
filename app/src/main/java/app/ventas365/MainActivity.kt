@@ -144,6 +144,9 @@ class MainActivity : ComponentActivity(), WebHost {
 
     override fun onPause() {
         inForeground = false
+        // Guarda en disco las cookies de Negocios para no perder la sesión si
+        // el sistema cierra la app.
+        android.webkit.CookieManager.getInstance().flush()
         super.onPause()
     }
 

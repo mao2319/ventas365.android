@@ -107,6 +107,7 @@ class StoreWebView(context: Context, private val host: WebHost) {
             // El sitio lo usa para ocultar lo que no aplica dentro de la app.
             userAgentString = "$userAgentString Ventas365App/${BuildConfig.VERSION_NAME}"
         }
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
         view.addJavascriptInterface(Bridge(), "Ventas365Android")
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
