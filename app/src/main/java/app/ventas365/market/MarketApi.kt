@@ -255,6 +255,24 @@ object MarketApi {
             .toMap()
     }.getOrDefault(emptyMap())
 
+    @Serializable
+    private data class TopFavoriteRow(
+        val storeId: String,
+        val productCode: String,
+        val description: String,
+        val unitPrice: Double,
+        val compareAtPrice: Double? = null,
+        val imageUrl: String? = null,
+        val storeName: String = "",
+        val favoriteCount: Int = 0,
+    )
+
+    /** Productos con más favoritos entre todos los clientes. */
+    suspend fun topFavorites(limit: Int): List<MostSearchedProduct> =
+        Supabase.rpc<List<TopFavoriteRow>>("top_favorite_products", buildJsonObject { put("limit_count", limit) }).map {
+            MostSearchedProduct(it.storeId, it.productCode, it.description, it.unitPrice, it.compareAtPrice, it.imageUrl, it.storeName, it.favoriteCount)
+        }
+
     /** Productos con más coincidencias de búsqueda entre todas las tiendas. */
     suspend fun mostSearched(limit: Int): List<MostSearchedProduct> =
         Supabase.rpc("top_searched_products", buildJsonObject { put("limit_count", limit) })

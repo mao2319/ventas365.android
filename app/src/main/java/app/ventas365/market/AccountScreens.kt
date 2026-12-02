@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingBag
@@ -151,6 +153,25 @@ fun AccountScreen(state: MarketState, onLanguage: (AppLanguage) -> Unit) {
     }
     var recent by remember(customer.id) { mutableStateOf<List<CustomerPurchase>>(emptyList()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // Foto de perfil: se reduce, se sube a R2 y se guarda en la cuenta.
+    val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val token = session.token
+        if (uri != null && token != null) {
+            uploading = true
+            scope.launch {
+                runCatching {
+                    val jpeg = jpegFromUri(context, uri, 800) ?: return@runCatching
+                    val url = EngagementApi.uploadAvatar(token, jpeg)
+                    EngagementApi.updateProfile(token, customer, url)?.let(session::apply)
+                }
+                uploading = false
+            }
+        }
+    }
     LaunchedEffect(customer.id) {
         session.token?.let { token -> recent = runCatching { OrdersApi.purchases(token) }.getOrDefault(emptyList()).take(3) }
     }
@@ -159,7 +180,12 @@ fun AccountScreen(state: MarketState, onLanguage: (AppLanguage) -> Unit) {
         item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Avatar(customer, 64)
+                    Box(Modifier.clip(CircleShape).clickable(enabled = !uploading) {
+                        avatarPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) {
+                        Avatar(customer, 64)
+                        if (uploading) CircularProgressIndicator(color = BrandOrange, modifier = Modifier.size(64.dp))
+                    }
                     Column {
                         Text(customer.fullName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Text(customer.email, fontSize = 14.sp, color = InkMuted)
@@ -181,6 +207,10 @@ fun AccountScreen(state: MarketState, onLanguage: (AppLanguage) -> Unit) {
                 MenuRow(Icons.Outlined.ShoppingBag, text.myOrders) { state.push(MarketRoute.MyOrders) }
                 HorizontalDivider(color = Color.Black.copy(alpha = 0.06f))
                 MenuRow(Icons.Outlined.LocationOn, text.addresses) { state.push(MarketRoute.Addresses) }
+                HorizontalDivider(color = Color.Black.copy(alpha = 0.06f))
+                MenuRow(Icons.Outlined.Receipt, EngagementText(state.language).myProofs) { state.push(MarketRoute.Proofs) }
+                HorizontalDivider(color = Color.Black.copy(alpha = 0.06f))
+                MenuRow(Icons.Outlined.Description, EngagementText(state.language).billing) { state.push(MarketRoute.Billing) }
             }
         }
         item {
@@ -257,6 +287,17 @@ private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     ) {
         Icon(icon, null, tint = Ink)
         Text(label, fontSize = 15.sp, color = Ink, modifier = Modifier.weight(1f))
+        Icon(Icons.Rounded.ChevronRight, null, tint = InkMuted)
+    }
+}
+
+@Composable
+private fun ActionRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = BrandOrange, modifier = Modifier.weight(1f))
         Icon(Icons.Rounded.ChevronRight, null, tint = InkMuted)
     }
 }
@@ -556,6 +597,15 @@ fun PurchaseDetailScreen(initial: CustomerPurchase, state: MarketState) {
     val scope = rememberCoroutineScope()
     var purchase by remember(initial.id) { mutableStateOf(initial) }
     var askCancel by remember { mutableStateOf(false) }
+    var showChat by remember { mutableStateOf(false) }
+    var showProof by remember { mutableStateOf(false) }
+    var rateCourier by remember { mutableStateOf(false) }
+    var rateStore by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val engagement = EngagementText(state.language)
+    // Chat de la entrega o, antes de que la tienda lo cobre, del pedido.
+    val chatTarget: ChatTarget? = purchase.delivery?.id?.let { ChatTarget.Delivery(it) }
+        ?: if (purchase.kind == "pedido") ChatTarget.Order(purchase.id) else null
 
     // Se pone al día cada 15 segundos mientras siga en curso.
     LaunchedEffect(initial.id) {
@@ -599,6 +649,12 @@ fun PurchaseDetailScreen(initial: CustomerPurchase, state: MarketState) {
                     }
                 }
             }
+            // Mapa en vivo: el domiciliario, la tienda y tu dirección, con la ruta por calles.
+            val liveCourier = purchase.delivery?.courierLocation ?: purchase.courierLocation
+            val liveDestination = purchase.delivery?.destination ?: purchase.destination
+            if (purchase.isActive && purchase.orderType == "domicilio" && (liveCourier != null || liveDestination?.lat != null)) {
+                Card { LiveDeliveryMap(liveCourier, purchase.storeLocation, liveDestination, state.language) }
+            }
             purchase.pickupCode?.takeIf { it.isNotBlank() && purchase.isActive }?.let { CodeCard(order.pickupCodeTitle, it, order.pickupCodeHint) }
             purchase.delivery?.deliveryCode?.takeIf { it.isNotBlank() && purchase.isActive }?.let { CodeCard(text.deliveryCode, it, text.deliveryCodeHint) }
             val courierName = purchase.delivery?.courierName ?: purchase.courier?.name
@@ -633,6 +689,25 @@ fun PurchaseDetailScreen(initial: CustomerPurchase, state: MarketState) {
                 }
                 PaymentMethodKind.from(purchase.paymentMethod)?.let { Text("${text.payment}: ${it.label(state.language)}", fontSize = 14.sp, color = InkMuted) }
             }
+            notice?.let { Text(it, color = BrandGreen, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            Card {
+                if (chatTarget != null && purchase.stage != PurchaseStage.CANCELLED) {
+                    ActionRow(engagement.chat + ((purchase.delivery?.courierMessages ?: purchase.chatMessages)?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) { showChat = true }
+                }
+                if (purchase.stage != PurchaseStage.CANCELLED && PaymentMethodKind.from(purchase.paymentMethod)?.isQr == true) {
+                    ActionRow(engagement.sendProof) { showProof = true }
+                }
+                if (purchase.stage != PurchaseStage.CANCELLED) {
+                    ActionRow(engagement.claim) { state.push(MarketRoute.Claim(purchase)) }
+                }
+                val delivery = purchase.delivery
+                if (delivery?.id != null && delivery.status == "entregado" && delivery.rating == null && delivery.courierName != null) {
+                    ActionRow(engagement.rateCourier) { rateCourier = true }
+                }
+                if (purchase.stage == PurchaseStage.DELIVERED || purchase.stage == PurchaseStage.COMPLETED) {
+                    ActionRow(engagement.rateStore) { rateStore = true }
+                }
+            }
             if (purchase.canCancel) {
                 OutlinedButton(onClick = { askCancel = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (purchase.cancelsImmediately) text.cancelOrder else text.requestCancel, color = SaleRed)
@@ -650,6 +725,28 @@ fun PurchaseDetailScreen(initial: CustomerPurchase, state: MarketState) {
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(text.repeat) }
             }
+        }
+    }
+    if (showChat && chatTarget != null) OrderChatDialog(state, chatTarget) { showChat = false }
+    if (showProof) SendProofDialog(state, purchase) { sent -> showProof = false; if (sent) notice = engagement.proofSent }
+    if (rateCourier) {
+        RatingDialog(engagement.rateCourier, state.language, { rateCourier = false }) { stars, comment ->
+            val token = state.session.token ?: return@RatingDialog false
+            val deliveryId = purchase.delivery?.id ?: return@RatingDialog false
+            val ok = runCatching { EngagementApi.rateDelivery(token, deliveryId, stars, comment) }.getOrNull()?.success == true
+            if (ok) {
+                notice = engagement.thanks
+                runCatching { OrdersApi.purchases(token) }.getOrNull()?.firstOrNull { it.id == purchase.id && it.storeId == purchase.storeId }?.let { purchase = it }
+            }
+            ok
+        }
+    }
+    if (rateStore) {
+        RatingDialog(engagement.rateStore, state.language, { rateStore = false }) { stars, comment ->
+            val token = state.session.token ?: return@RatingDialog false
+            val ok = runCatching { EngagementApi.rateStore(token, purchase.storeId, stars, comment) }.getOrNull()?.success == true
+            if (ok) notice = engagement.thanks
+            ok
         }
     }
     if (askCancel) {

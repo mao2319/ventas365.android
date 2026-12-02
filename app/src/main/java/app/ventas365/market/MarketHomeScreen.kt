@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +67,7 @@ class MarketHomeModel {
     var stores by mutableStateOf<List<MarketStore>>(emptyList())
     var categories by mutableStateOf<List<MarketCategory>>(emptyList())
     var trending by mutableStateOf<List<MostSearchedProduct>>(emptyList())
+    var topFavorites by mutableStateOf<List<MostSearchedProduct>>(emptyList())
     var discounts by mutableStateOf<List<MostSearchedProduct>>(emptyList())
 
     suspend fun load(openStates: MutableMap<String, Boolean>, force: Boolean = false) {
@@ -82,10 +84,12 @@ class MarketHomeModel {
             val loadedStates = async { runCatching { MarketApi.openStates() }.getOrNull() }
             val loadedTrending = async { runCatching { MarketApi.mostSearched(60) }.getOrNull() }
             val loadedDiscounts = async { runCatching { MarketApi.discounted(stores, 60) }.getOrNull() }
+            val loadedFavorites = async { runCatching { MarketApi.topFavorites(60) }.getOrNull() }
             categories = loadedCategories.await().orEmpty()
             loadedStates.await()?.let { openStates.clear(); openStates.putAll(it) }
             trending = loadedTrending.await().orEmpty()
             discounts = loadedDiscounts.await().orEmpty()
+            topFavorites = loadedFavorites.await().orEmpty()
         }
     }
 
@@ -94,12 +98,25 @@ class MarketHomeModel {
 
 /** Inicio del Market nativo: categorías, comercios, descuentos y lo más buscado. */
 @Composable
-fun MarketHomeScreen(state: MarketState, onExit: () -> Unit) {
+fun MarketHomeScreen(state: MarketState) {
     val model = state.home
     val text = state.text
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { model.load(state.openStates) }
+    var showCountries by remember { mutableStateOf(false) }
+    var showCities by remember { mutableStateOf(false) }
+    val place = state.place
+    // Pide la ubicación una vez para detectar país y ciudad (si la niega, sigue igual).
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) scope.launch { place.detect() } }
+    LaunchedEffect(Unit) {
+        model.load(state.openStates)
+        if (place.hasLocationPermission()) place.detect() else permission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+    val visibleStores = state.visibleStores()
+    val visibleIds = visibleStores.map { it.storeId }.toSet()
+    val cityLabel = place.city ?: text.allCities
 
     when (model.status) {
         MarketHomeModel.Status.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -121,9 +138,15 @@ fun MarketHomeScreen(state: MarketState, onExit: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Vuelve al inicio de la app (Market, Negocios, Domicilios).
-                        IconButton(onClick = onExit) { Icon(Icons.Rounded.Home, text.appHome, tint = Ink) }
-                        Text(text.title, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text(text.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        // "Market 🇨🇴 Colombia ⌄": el país del usuario; al tocarlo, se cambia.
+                        Row(
+                            Modifier.padding(start = 10.dp).clip(RoundedCornerShape(10.dp)).clickable { showCountries = true },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${place.flag} ${place.countryName}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = BrandOrange)
+                        }
                     }
                 }
                 if (model.categories.isNotEmpty()) {
@@ -136,10 +159,45 @@ fun MarketHomeScreen(state: MarketState, onExit: () -> Unit) {
                         }
                     }
                 }
-                item { SectionTitle(text.stores, action = text.seeAll) { state.push(MarketRoute.AllStores) } }
+                // "Comercios en Bogotá ⌄": la ciudad del usuario, con las demás para cambiar.
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text.stores, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Row(
+                            Modifier.weight(1f).padding(start = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { showCities = true },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text.inCity(cityLabel), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = BrandOrange)
+                        }
+                        Text(
+                            text.seeAll,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandOrange,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { state.push(MarketRoute.AllStores) }.padding(6.dp),
+                        )
+                    }
+                }
+                if (visibleStores.isEmpty()) {
+                    item {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            Text(text.pick("Todavía no hay comercios en $cityLabel.", "There are no stores in $cityLabel yet."), fontSize = 15.sp, color = InkMuted)
+                            if (place.city != null) {
+                                Text(
+                                    text.pick("Ver todas las ciudades", "See all cities"),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BrandOrange,
+                                    modifier = Modifier.clickable { place.chooseCity(null) }.padding(vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(model.stores, key = { it.storeId }) { store ->
+                        items(visibleStores, key = { it.storeId }) { store ->
                             Box {
                                 StoreCard(store, state.openStates[store.storeId], text) { state.push(MarketRoute.Store(store)) }
                                 Box(Modifier.padding(8.dp)) {
@@ -149,18 +207,61 @@ fun MarketHomeScreen(state: MarketState, onExit: () -> Unit) {
                         }
                     }
                 }
-                if (model.discounts.isNotEmpty()) {
-                    item { SectionTitle(text.onSale) }
-                    item { TrendingRail(model.discounts, state) }
+                // Descuentos y lo más buscado de la ciudad elegida.
+                val discounts = model.discounts.filter { it.storeId in visibleIds }
+                if (discounts.isNotEmpty()) {
+                    item { SectionTitle("${text.onSale} ${text.inCity(cityLabel)}") }
+                    item { TrendingRail(discounts, state) }
                 }
-                if (model.trending.isNotEmpty()) {
-                    item { SectionTitle(text.trending) }
-                    item { TrendingRail(model.trending, state) }
+                val trending = model.trending.filter { it.storeId in visibleIds }
+                if (trending.isNotEmpty()) {
+                    item { SectionTitle("${text.trending} ${text.inCity(cityLabel)}") }
+                    item { TrendingRail(trending, state) }
+                }
+                val favorites = model.topFavorites.filter { it.storeId in visibleIds }
+                if (favorites.isNotEmpty()) {
+                    item { SectionTitle("${text.pick("Productos favoritos", "Favorite products")} ${text.inCity(cityLabel)}") }
+                    item { TrendingRail(favorites, state) }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
+    if (showCountries) {
+        CountryDialog(text.pick("Tu país", "Your country"), onClose = { showCountries = false }) { place.chooseCountry(it.iso2) }
+    }
+    if (showCities) {
+        CityDialog(state) { showCities = false }
+    }
+}
+
+/** Ciudades con comercios en el país, más la detectada y "Todas las ciudades". */
+@Composable
+private fun CityDialog(state: MarketState, onClose: () -> Unit) {
+    val text = state.text
+    val place = state.place
+    val cities = state.countryStores().mapNotNull { it.city?.trim()?.takeIf(String::isNotEmpty) }
+        .distinctBy { normalizedCity(it) }
+        .sorted()
+    val detected = place.detectedCity?.takeIf { found -> cities.none { normalizedCity(it) == normalizedCity(found) } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(text.pick("Ciudad", "City")) },
+        text = {
+            LazyColumn {
+                item {
+                    Choice(text.pick("Todas las ciudades", "All cities"), place.city == null) { place.chooseCity(null); onClose() }
+                }
+                if (detected != null) {
+                    item { Choice("$detected · ${text.pick("tu ubicación", "your location")}", false) { place.chooseCity(detected); onClose() } }
+                }
+                items(cities) { name ->
+                    Choice(name, normalizedCity(place.city) == normalizedCity(name)) { place.chooseCity(name); onClose() }
+                }
+            }
+        },
+        confirmButton = {},
+    )
 }
 
 /** Fila de productos de varias tiendas (descuentos, más buscados): cada tarjeta dice de qué tienda es. */
@@ -223,7 +324,7 @@ fun StoresListScreen(state: MarketState) {
     val text = state.text
     var query by rememberSaveable { mutableStateOf("") }
     val term = fold(query)
-    val shown = state.home.stores.filter { term.isEmpty() || fold(it.name).contains(term) || fold(it.place).contains(term) }
+    val shown = state.visibleStores().filter { term.isEmpty() || fold(it.name).contains(term) || fold(it.place).contains(term) }
     Column(Modifier.fillMaxSize()) {
         InnerTopBar(text.stores, state)
         SearchField(query, text.searchStores) { query = it }
@@ -276,7 +377,7 @@ fun CategoryResultsScreen(category: MarketCategory, state: MarketState) {
     var products by remember(category.name) { mutableStateOf<List<MarketProduct>?>(null) }
     var failed by remember(category.name) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val stores = state.home.stores
+    val stores = state.visibleStores()
     suspend fun load() {
         failed = false
         products = runCatching { MarketApi.products(stores.map { it.storeId }, category.name) }.getOrElse {

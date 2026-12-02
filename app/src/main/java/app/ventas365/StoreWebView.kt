@@ -54,6 +54,9 @@ interface WebHost {
     fun vibrate(pattern: String)
 
     fun notify(title: String, body: String)
+
+    /** El sitio pide cambiar de sección (Market y Domicilios son nativos). */
+    fun openSection(section: Section)
 }
 
 /**
@@ -76,6 +79,14 @@ class StoreWebView(context: Context, private val host: WebHost) {
     /** La página principal no cargó (sin conexión, sitio caído). */
     var failed by mutableStateOf(false)
         private set
+
+    /** Ruta del sitio a la vista (sin /en), también en las navegaciones internas del sitio. */
+    var currentPath by mutableStateOf("")
+        private set
+
+    /** Landing de Negocios y sus páginas públicas: la app pone su barra, menú y pie nativos. */
+    val isPublicPage: Boolean
+        get() = currentPath.startsWith("/negocios") || currentPath == "/que-es-ventas365" || currentPath == "/privacidad"
 
     private var section: Section? = null
     private var language: AppLanguage? = null
@@ -143,6 +154,28 @@ class StoreWebView(context: Context, private val host: WebHost) {
         }
     }
 
+    /** Acción de la landing desde la barra o el menú nativos: 'createStore', 'storeLogin' o 'go' (con id). */
+    fun sendLandingAction(action: String, id: String? = null) {
+        val detail = JSONObject().put("action", action)
+        if (id != null) detail.put("id", id)
+        view.evaluateJavascript("window.dispatchEvent(new CustomEvent('ventas365-native-action',{detail:$detail}))", null)
+    }
+
+    /** Abre una página del sitio (Qué es Ventas365, privacidad…). */
+    fun openPath(path: String, inLanguage: AppLanguage) {
+        section = null
+        language = inLanguage
+        failed = false
+        view.loadUrl("${BuildConfig.BASE_URL}${inLanguage.urlPrefix}$path?idioma=${inLanguage.code}")
+    }
+
+    /** Cambia el idioma y recarga la sección en ese idioma. */
+    fun switchLanguage(newLanguage: AppLanguage, target: Section) {
+        host.languageChanged(newLanguage)
+        section = null
+        open(target, newLanguage)
+    }
+
     fun deliverGoogleCredential(idToken: String) = dispatch("ventas365-google-credential", "credential", idToken)
 
     fun deliverGoogleError(reason: String) = dispatch("ventas365-google-error", "reason", reason)
@@ -195,6 +228,12 @@ class StoreWebView(context: Context, private val host: WebHost) {
 
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = route(request.url)
+
+        // El sitio cambia de página sin recargar (pushState): aquí se ve cada ruta.
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            val path = url?.let(Uri::parse)?.path.orEmpty()
+            currentPath = if (path == "/en" || path.startsWith("/en/")) path.removePrefix("/en").ifEmpty { "/" } else path
+        }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && isSite(url?.let(Uri::parse))) {
@@ -304,6 +343,12 @@ class StoreWebView(context: Context, private val host: WebHost) {
         }
 
         @JavascriptInterface
+        fun openSection(section: String?) {
+            val target = Section.entries.firstOrNull { it.name.equals(section, ignoreCase = true) } ?: return
+            view.post { host.openSection(target) }
+        }
+
+        @JavascriptInterface
         fun courierStop() {
             view.post { if (isSite(view.url?.let(Uri::parse))) host.stopCourierShift() }
         }
@@ -333,6 +378,9 @@ class StoreWebView(context: Context, private val host: WebHost) {
         // al menú de compartir de Android. Compartir archivos no se ofrece.
         const val PAGE_SCRIPT = """
             (function () {
+              // Barra, menú y pie nativos en Negocios: con esta marca el sitio
+              // oculta los suyos (pone .ios-native-chrome en <html>).
+              window.Ventas365NativeChrome = true;
               if (window.__ventas365App) return;
               window.__ventas365App = true;
               if (!navigator.share) {

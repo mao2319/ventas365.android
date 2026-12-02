@@ -1,5 +1,24 @@
 package app.ventas365
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import app.ventas365.market.CountryDialog
+import app.ventas365.market.UserPlace
+import app.ventas365.ui.theme.BrandBlue
+import kotlinx.coroutines.launch
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,28 +70,34 @@ import app.ventas365.ui.theme.InkMuted
 import app.ventas365.ui.theme.Paper
 import app.ventas365.ui.theme.Ventas365Theme
 
-/** Inicio de la app: las formas de usar Ventas365 (comprar, vender, repartir). */
+/** Inicio de la app: las formas de usar Ventas365 (comprar, vender, repartir) y Ayuda, como iOS. */
 @Composable
 fun HomeScreen(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onOpen: (Section) -> Unit) {
     val strings = language.strings
+    val es = language == AppLanguage.ES
+    val context = LocalContext.current
+    val place = remember { UserPlace.get(context) }
+    var showCountry by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // Detecta país y ciudad con la ubicación (si la persona la permite).
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scope.launch { place.detect() }
+    }
+    LaunchedEffect(Unit) {
+        if (place.hasLocationPermission()) place.detect() else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Paper)
             .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        LanguageToggle(
-            current = language,
-            label = strings.language,
-            onSelect = onLanguage,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 16.dp),
-        )
         Column(
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .padding(horizontal = 24.dp, vertical = 56.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Image(
@@ -82,49 +107,54 @@ fun HomeScreen(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onOpen:
             )
             Spacer(Modifier.height(16.dp))
             Text("Ventas365", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-            Text(
-                strings.tagline,
-                fontSize = 15.sp,
-                color = InkMuted,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(36.dp))
-            Text(
-                strings.question,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-            )
+            Text(strings.tagline, fontSize = 15.sp, color = InkMuted, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            // "Tu país: 🇨🇴 Colombia ⌄": detectado (región o ubicación) y se puede cambiar.
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(Color.White)
+                    .border(1.dp, Ink.copy(alpha = 0.1f), RoundedCornerShape(50))
+                    .clickable { showCountry = true }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(if (es) "Tu país:" else "Your country:", fontSize = 15.sp, color = InkMuted)
+                Text("${place.flag} ${place.countryName}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = InkMuted, modifier = Modifier.size(16.dp))
+            }
+            // Ciudad desde donde se conecta (por la ubicación, o la elegida).
+            (place.detectedCity ?: place.city)?.let { city ->
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.NearMe, null, tint = InkMuted, modifier = Modifier.size(14.dp))
+                    Text(if (es) "Te conectas desde $city" else "You're connecting from $city", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = InkMuted)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            Text(strings.question, modifier = Modifier.fillMaxWidth(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
             Spacer(Modifier.height(12.dp))
-            SectionCard(
-                title = "Market",
-                description = strings.marketDescription,
-                openLabel = strings.open,
-                icon = R.drawable.ic_market,
-                accent = BrandOrange,
-                onClick = { onOpen(Section.MARKET) },
-            )
+            SectionCard("Market", strings.marketDescription, strings.open, R.drawable.fluent_market, BrandOrange) { onOpen(Section.MARKET) }
             Spacer(Modifier.height(14.dp))
-            SectionCard(
-                title = strings.businessTitle,
-                description = strings.businessDescription,
-                openLabel = strings.open,
-                icon = R.drawable.ic_negocios,
-                accent = BrandViolet,
-                onClick = { onOpen(Section.NEGOCIOS) },
-            )
+            SectionCard(strings.businessTitle, strings.businessDescription, strings.open, R.drawable.fluent_negocios, BrandBlue) { onOpen(Section.NEGOCIOS) }
             Spacer(Modifier.height(14.dp))
+            SectionCard(strings.couriersTitle, strings.couriersDescription, strings.open, R.drawable.fluent_domicilios, BrandGreen) { onOpen(Section.DOMICILIOS) }
+            Spacer(Modifier.height(14.dp))
+            // Ayuda: escribir a soporte por WhatsApp desde el inicio.
             SectionCard(
-                title = strings.couriersTitle,
-                description = strings.couriersDescription,
-                openLabel = strings.open,
-                icon = R.drawable.ic_domicilios,
-                accent = BrandGreen,
-                onClick = { onOpen(Section.DOMICILIOS) },
-            )
+                if (es) "Ayuda" else "Help",
+                if (es) "Escríbenos por WhatsApp y te ayudamos." else "Message us on WhatsApp and we'll help.",
+                strings.open,
+                R.drawable.fluent_ayuda,
+                WhatsappGreen,
+            ) { context.openUrl(SupportLinks.whatsapp(language)) }
         }
+        LanguageToggle(
+            current = language,
+            label = strings.language,
+            onSelect = onLanguage,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 16.dp),
+        )
     }
+    if (showCountry) CountryDialog(if (es) "Tu país" else "Your country", onClose = { showCountry = false }) { place.chooseCountry(it.iso2) }
 }
 
 @Composable
@@ -132,7 +162,7 @@ private fun SectionCard(
     title: String,
     description: String,
     openLabel: String,
-    @DrawableRes icon: Int,
+    @DrawableRes image: Int,
     accent: Color,
     onClick: () -> Unit,
 ) {
@@ -148,17 +178,18 @@ private fun SectionCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Ícono 3D de Fluent Emoji (el mismo de la app iOS).
         Box(
-            modifier = Modifier.size(56.dp).clip(CircleShape).background(accent),
+            modifier = Modifier.size(56.dp).clip(CircleShape).background(accent.copy(alpha = 0.1f)),
             contentAlignment = Alignment.Center,
         ) {
-            Image(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(28.dp))
+            Image(painter = painterResource(image), contentDescription = null, modifier = Modifier.size(38.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
             Text(description, fontSize = 14.sp, lineHeight = 19.sp, color = InkMuted)
         }
-        Image(painter = painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(24.dp))
+        Icon(Icons.Rounded.ChevronRight, null, tint = Ink)
     }
 }
 

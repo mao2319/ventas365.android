@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity(), WebHost {
                     HomeScreen(language = language, onLanguage = languages::select, onOpen = { section = it })
                 } else if (current == Section.MARKET) {
                     // Market nativo (como la app iOS): el pedido se arma en la app.
-                    MarketHub(language = language, onLanguage = languages::select, onExit = { section = null })
+                    MarketHub(language = language, onLanguage = languages::select, onNavigate = { section = it })
                 } else if (current == Section.DOMICILIOS) {
                     // Domicilios nativo: disponibles, recoger, entregar e historial.
                     CourierHub(
@@ -120,10 +120,10 @@ class MainActivity : ComponentActivity(), WebHost {
                             // El registro (datos, foto y documento) se hace en el sitio.
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.BASE_URL + language.urlPrefix + path))) }
                         },
-                        onExit = { section = null },
+                        onNavigate = { section = it },
                     )
                 } else {
-                    WebScreen(web = web, section = current, language = language, onExit = { section = null })
+                    WebSectionScreen(web = web, section = current, language = language, onNavigate = { section = it })
                 }
             }
         }
@@ -228,6 +228,10 @@ class MainActivity : ComponentActivity(), WebHost {
 
     override fun languageChanged(language: AppLanguage) = languages.select(language)
 
+    override fun openSection(section: Section) {
+        requestedSection = section
+    }
+
     companion object {
         /** El servicio del turno solo notifica cuando la app no está a la vista. */
         @Volatile
@@ -239,37 +243,5 @@ class MainActivity : ComponentActivity(), WebHost {
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null
         super.onDestroy()
-    }
-}
-
-@Composable
-private fun WebScreen(web: StoreWebView, section: Section, language: AppLanguage, onExit: () -> Unit) {
-    LaunchedEffect(section, language) { web.open(section, language) }
-    // Atrás retrocede dentro del sitio; en su primera página vuelve al inicio de la app.
-    BackHandler { if (!web.goBack()) onExit() }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ComposeColor.White)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = {
-                // La vista es la misma al volver a entrar: se saca de donde estaba.
-                (web.view.parent as? ViewGroup)?.removeView(web.view)
-                web.view
-            },
-        )
-        if (web.progress in 1..99 && !web.failed) {
-            LinearProgressIndicator(
-                progress = { web.progress / 100f },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = BrandViolet,
-                trackColor = ComposeColor.Transparent,
-            )
-        }
-        if (web.failed) OfflineScreen(strings = language.strings, onRetry = web::reload, onHome = onExit)
     }
 }

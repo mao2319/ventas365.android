@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import app.ventas365.AppLanguage
 import app.ventas365.ui.theme.BrandOrange
 import app.ventas365.ui.theme.Paper
@@ -51,6 +52,9 @@ sealed interface MarketRoute {
     data object MyOrders : MarketRoute
     data object Addresses : MarketRoute
     data class Purchase(val purchase: CustomerPurchase) : MarketRoute
+    data class Claim(val purchase: CustomerPurchase) : MarketRoute
+    data object Proofs : MarketRoute
+    data object Billing : MarketRoute
 }
 
 /**
@@ -62,6 +66,7 @@ class MarketState(
     val cart: MarketCart,
     val favorites: MarketFavorites,
     val session: MarketSession,
+    val place: UserPlace,
     val scope: CoroutineScope,
 ) {
     val text = MarketText(language)
@@ -95,6 +100,15 @@ class MarketState(
         tab = HubTab.HOME
     }
 
+    /** Comercios del país del usuario (las tiendas sin país son de Colombia). */
+    fun countryStores(): List<MarketStore> = home.stores.filter { (it.countryIso ?: "CO").uppercase() == place.countryIso }
+
+    /** Y, si eligió (o se detectó) una ciudad, solo los de esa ciudad. */
+    fun visibleStores(): List<MarketStore> {
+        val city = place.city ?: return countryStores()
+        return countryStores().filter { normalizedCity(it.city) == normalizedCity(city) }
+    }
+
     fun customizableCodes(storeId: String): Set<String> {
         if (storeId !in customizable) {
             customizable[storeId] = emptySet()
@@ -113,11 +127,12 @@ class MarketState(
  * app iOS). `onExit` vuelve al inicio de la app.
  */
 @Composable
-fun MarketHub(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onExit: () -> Unit) {
+fun MarketHub(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onNavigate: (app.ventas365.Section?) -> Unit) {
+    val onExit = { onNavigate(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(language) {
-        MarketState(language, MarketCart(context), MarketFavorites(context.applicationContext, scope), MarketSession(context), scope)
+        MarketState(language, MarketCart(context), MarketFavorites(context.applicationContext, scope), MarketSession(context), UserPlace.get(context), scope)
     }
     val text = state.text
 
@@ -178,14 +193,27 @@ fun MarketHub(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onExit: 
     ) { padding ->
         Box(Modifier.fillMaxSize().background(Paper).padding(padding)) {
             val route = state.stacks.getValue(state.tab).lastOrNull()
-            when {
-                route != null -> RouteScreen(route, state)
-                state.tab == HubTab.HOME -> MarketHomeScreen(state, onExit)
-                state.tab == HubTab.CART -> CartScreen(state)
-                state.tab == HubTab.SEARCH -> SearchScreen(state)
-                state.tab == HubTab.FAVORITES -> FavoritesScreen(state)
-                else -> AccountScreen(state, onLanguage)
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                // Arriba, fija: el menú ☰ y la dirección con el saludo (como iOS).
+                if (route == null && state.tab != HubTab.ACCOUNT) MarketTopBar(state, onNavigate)
+                Box(Modifier.weight(1f)) {
+                    when {
+                        route != null -> RouteScreen(route, state)
+                        state.tab == HubTab.HOME -> MarketHomeScreen(state)
+                        state.tab == HubTab.CART -> CartScreen(state)
+                        state.tab == HubTab.SEARCH -> SearchScreen(state)
+                        state.tab == HubTab.FAVORITES -> FavoritesScreen(state)
+                        else -> AccountScreen(state, onLanguage)
+                    }
+                }
             }
+            // Ayuda flotante sobre las pestañas (sube si está la barra "Ver carrito").
+            val raised = route is MarketRoute.Store && state.cart.carts.any { it.storeId == route.store.storeId }
+            app.ventas365.SupportFloatingButton(
+                state.language,
+                app.ventas365.ui.theme.BrandOrange,
+                Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(end = 16.dp, bottom = if (raised) 84.dp else 16.dp),
+            )
         }
     }
 
@@ -207,5 +235,8 @@ private fun RouteScreen(route: MarketRoute, state: MarketState) {
         MarketRoute.MyOrders -> MyOrdersScreen(state)
         MarketRoute.Addresses -> AddressesScreen(state)
         is MarketRoute.Purchase -> PurchaseDetailScreen(route.purchase, state)
+        is MarketRoute.Claim -> ClaimScreen(route.purchase, state)
+        MarketRoute.Proofs -> PaymentProofsScreen(state)
+        MarketRoute.Billing -> BillingScreen(state)
     }
 }

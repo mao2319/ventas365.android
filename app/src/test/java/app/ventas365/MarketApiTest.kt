@@ -43,6 +43,8 @@ class MarketApiTest {
         val discounts = MarketApi.discounted(stores, 10)
         println("descuentos: ${discounts.size}")
         val trending = MarketApi.mostSearched(10)
+        val favorites = MarketApi.topFavorites(10)
+        println("favoritos: ${favorites.size}")
         println("más buscados: ${trending.size}")
     }
 

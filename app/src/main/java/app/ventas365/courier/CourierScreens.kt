@@ -36,6 +36,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Radar
@@ -51,6 +60,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
@@ -171,6 +181,19 @@ class CourierText(val language: AppLanguage) {
     val vehicle get() = pick("Vehículo", "Vehicle")
     val retry get() = pick("Reintentar", "Try again")
     val appHome get() = pick("Inicio de Ventas365", "Ventas365 home")
+    val forgot get() = pick("Olvidé mi contraseña", "Forgot my password")
+    val activity get() = pick("Actividad", "Activity")
+    val noActivityTitle get() = pick("Sin actividad todavía", "No activity yet")
+    val noActivityBody get() = pick("Aquí verás los domicilios nuevos, los que toman otros y cada cambio de tus pedidos.", "Here you'll see new deliveries, the ones others take and every change to your orders.")
+    val earnedToday get() = pick("Ganado hoy", "Earned today")
+    val earnedWeek get() = pick("Últimos 7 días", "Last 7 days")
+    fun deliveriesCount(count: Int) = if (count == 1) pick("1 entrega", "1 delivery") else pick("$count entregas", "$count deliveries")
+    val availableNear get() = pick("Disponibles cerca de ti", "Available near you")
+    fun availableCount(count: Int) = if (count == 1) pick("1 disponible", "1 available") else pick("$count disponibles", "$count available")
+    val noAvailable get() = pick("No hay pedidos disponibles ahora. Te avisamos cuando llegue uno.", "No orders available right now. We'll let you know when one arrives.")
+    val onlineHint get() = pick("Recibes avisos de pedidos disponibles y la tienda y el cliente ven tu ubicación mientras llevas un pedido.", "You get alerts for available orders, and the store and customer see your location while you carry an order.")
+    val offlineHint get() = pick("Conéctate para ver y tomar pedidos disponibles.", "Go online to see and take available orders.")
+    val seeAvailable get() = pick("Ver domicilios disponibles", "See available deliveries")
     val instructions get() = pick("Indicaciones", "Notes")
 }
 
@@ -186,7 +209,7 @@ private fun lastLocation(context: Context): Pair<Double, Double>? {
     return location.latitude to location.longitude
 }
 
-private enum class CourierTab { AVAILABLE, MINE, HISTORY, PROFILE }
+private enum class CourierTab { AVAILABLE, MINE, ACTIVITY, HISTORY, PROFILE }
 
 /**
  * Domicilios nativo (como CourierHub de iOS). `onStartShift` / `onStopShift`
@@ -198,7 +221,7 @@ fun CourierHub(
     onStartShift: (ShiftConfig) -> Unit,
     onStopShift: () -> Unit,
     onOpenWeb: (String) -> Unit,
-    onExit: () -> Unit,
+    onNavigate: (app.ventas365.Section?) -> Unit,
 ) {
     val context = LocalContext.current
     val api = remember(language) { CourierApi(context, language) }
@@ -212,56 +235,84 @@ fun CourierHub(
             checking = false
         }
     }
-    BackHandler { onExit() }
 
     val current = courier
-    when {
-        checking -> Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = BrandGreen) }
-        current == null -> CourierLogin(api, text, onOpenWeb, onExit) { courier = it }
-        else -> CourierDashboard(current, api, text, onStartShift, onStopShift, onExit, onCourierChange = { courier = it })
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        when {
+            checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = BrandGreen) }
+            current == null -> {
+                BackHandler { onNavigate(null) }
+                CourierLogin(api, text, onOpenWeb, onNavigate) { courier = it }
+            }
+            else -> CourierDashboard(current, api, text, onStartShift, onStopShift, onNavigate, onCourierChange = { courier = it })
+        }
+    }
+}
+
+/** Barra de Domicilios: ☰ y el título (como la de iOS). */
+@Composable
+private fun CourierTopBar(title: String, language: AppLanguage, onNavigate: (app.ventas365.Section?) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Paper).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        app.ventas365.AppMenuButton(language, app.ventas365.Section.DOMICILIOS, BrandGreen, onNavigate)
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
     }
 }
 
 @Composable
-private fun CourierLogin(api: CourierApi, text: CourierText, onOpenWeb: (String) -> Unit, onExit: () -> Unit, onSignedIn: (Courier) -> Unit) {
+private fun CourierLogin(api: CourierApi, text: CourierText, onOpenWeb: (String) -> Unit, onNavigate: (app.ventas365.Section?) -> Unit, onSignedIn: (Courier) -> Unit) {
     val scope = rememberCoroutineScope()
     var identifier by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().background(Paper).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        IconButton(onClick = onExit) { Icon(Icons.Rounded.Home, text.appHome, tint = Ink) }
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(BrandGreen).padding(24.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Ventas365.", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text(text.signInBody, fontSize = 16.sp, color = Color.White.copy(alpha = 0.9f))
-            }
-        }
-        Text(text.signInTitle, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Field(identifier, text.identifier, KeyboardType.Email) { identifier = it }
-        Field(password, text.password, KeyboardType.Password, password = true) { password = it }
-        error?.let { Text(it, color = SaleRed, fontSize = 14.sp) }
-        Button(
-            enabled = !working && identifier.isNotBlank() && password.isNotBlank(),
-            onClick = {
-                working = true
-                error = null
-                scope.launch {
-                    runCatching { api.login(identifier, password) }
-                        .onSuccess(onSignedIn)
-                        .onFailure { error = it.message }
-                    working = false
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        CourierTopBar(text.title, text.language, onNavigate)
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                Box(Modifier.padding(top = 24.dp).size(96.dp).clip(CircleShape).background(BrandGreenTint), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.DirectionsBike, null, tint = BrandGreen, modifier = Modifier.size(44.dp))
                 }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-        ) {
-            if (working) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp)) else Text(text.signIn, fontSize = 16.sp)
+                Text(text.signInTitle, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center)
+                Text(text.signInBody, fontSize = 15.sp, color = InkMuted, textAlign = TextAlign.Center)
+                Field(identifier, text.identifier, KeyboardType.Email) { identifier = it }
+                Field(password, text.password, KeyboardType.Password, password = true) { password = it }
+                error?.let { Text(it, color = SaleRed, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()) }
+                Button(
+                    enabled = !working && identifier.isNotBlank() && password.isNotBlank(),
+                    onClick = {
+                        working = true
+                        error = null
+                        scope.launch {
+                            runCatching { api.login(identifier, password) }
+                                .onSuccess(onSignedIn)
+                                .onFailure { error = it.message }
+                            working = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) {
+                    if (working) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp)) else Text(text.signIn, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
+                // El registro (datos, foto y documento) y la contraseña olvidada están en el sitio.
+                TextButton(onClick = { onOpenWeb("/domicilios?registro=1") }) { Text(text.noAccount, color = BrandGreen, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = { onOpenWeb("/domicilios") }) { Text(text.forgot, color = InkMuted) }
+            }
+            app.ventas365.SupportFloatingButton(text.language, BrandGreen, Modifier.align(Alignment.BottomEnd).padding(16.dp))
         }
-        // El registro (datos, foto y documento) se hace en el sitio.
-        TextButton(onClick = { onOpenWeb("/domicilios") }, modifier = Modifier.fillMaxWidth()) { Text(text.noAccount, color = BrandGreen) }
     }
 }
+
+/** Un evento de Actividad (domicilio nuevo, otro lo tomó, cambio en tus pedidos). */
+private data class ActivityItem(val tone: Color, val text: String, val at: Long = System.currentTimeMillis())
 
 @Composable
 private fun CourierDashboard(
@@ -270,27 +321,103 @@ private fun CourierDashboard(
     text: CourierText,
     onStartShift: (ShiftConfig) -> Unit,
     onStopShift: () -> Unit,
-    onExit: () -> Unit,
+    onNavigate: (app.ventas365.Section?) -> Unit,
     onCourierChange: (Courier?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val es = text.language == AppLanguage.ES
+    val place = remember { app.ventas365.market.UserPlace.get(context) }
     var tab by rememberSaveable { mutableStateOf(CourierTab.AVAILABLE) }
     var available by remember { mutableStateOf<List<CourierJob>>(emptyList()) }
     var mine by remember { mutableStateOf<List<CourierJob>>(emptyList()) }
     var openJobId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var photoUrl by remember { mutableStateOf<String?>(null) }
+    var earnings by remember { mutableStateOf<Triple<Int, Double, Double>?>(null) }
+    var activity by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
+    var unseen by remember { mutableStateOf(0) }
+    var lastAvailable by remember { mutableStateOf<Map<String, CourierJob>?>(null) }
+    var lastMine by remember { mutableStateOf<Map<String, CourierJob>?>(null) }
 
     fun notice(message: String) = scope.launch { snackbar.showSnackbar(message) }
 
-    suspend fun refresh() {
-        val place = lastLocation(context)
-        runCatching { api.myJobs(place?.first, place?.second) }.onSuccess { mine = it }
-            .onFailure { if ((it as? CourierException)?.code == "SESION_VENCIDA") onCourierChange(null) }
-        if (courier.isAvailable) runCatching { api.availableJobs(place?.first, place?.second) }.onSuccess { available = it } else available = emptyList()
+    // Qué cambió desde la última consulta (como la web y iOS).
+    fun diff(fresh: List<CourierJob>, newMine: List<CourierJob>) {
+        val events = mutableListOf<ActivityItem>()
+        val previousAvailable = lastAvailable
+        if (previousAvailable != null) {
+            val freshIds = fresh.map { it.id }.toSet()
+            val mineIds = newMine.map { it.id }.toSet()
+            fresh.filter { it.id !in previousAvailable }.forEach { job ->
+                val fee = job.deliveryFee?.let { " · " + (if (es) "Ganas " else "Earn ") + Money.format(it) } ?: ""
+                events += ActivityItem(BrandGreen, (if (es) "Nuevo domicilio en " else "New delivery at ") + job.store.name.titleCase() + fee)
+            }
+            previousAvailable.values.filter { it.id !in freshIds && it.id !in mineIds }.forEach { job ->
+                events += ActivityItem(
+                    InkMuted,
+                    if (es) "${job.numberLabel} de ${job.store.name.titleCase()} ya no está disponible" else "${job.numberLabel} from ${job.store.name.titleCase()} is no longer available",
+                )
+            }
+        }
+        val previousMine = lastMine
+        if (previousMine != null) {
+            newMine.forEach { job ->
+                val before = previousMine[job.id] ?: return@forEach
+                if (before.status != job.status || before.stage != job.stage || before.pickedUpAt != job.pickedUpAt) {
+                    events += ActivityItem(app.ventas365.ui.theme.BrandViolet, (if (es) "Tu pedido " else "Your order ") + "${job.numberLabel}: " + phaseLabel(job, text))
+                }
+                if ((job.customerMessages ?: 0) > (before.customerMessages ?: 0)) {
+                    events += ActivityItem(app.ventas365.ui.theme.BrandViolet, if (es) "Nuevo mensaje del cliente en ${job.numberLabel}" else "New customer message on ${job.numberLabel}")
+                }
+            }
+            val newIds = newMine.map { it.id }.toSet()
+            previousMine.values.filter { it.id !in newIds }.forEach { job ->
+                events += ActivityItem(BrandOrange, if (es) "${job.numberLabel} de ${job.store.name.titleCase()} salió de tus pedidos" else "${job.numberLabel} from ${job.store.name.titleCase()} left your orders")
+            }
+        }
+        if (events.isNotEmpty()) {
+            activity = (events.reversed() + activity).take(60)
+            if (tab != CourierTab.ACTIVITY) unseen += events.size
+        }
+        lastAvailable = fresh.associateBy { it.id }
+        lastMine = newMine.associateBy { it.id }
     }
 
+    suspend fun loadEarnings() {
+        val history = runCatching { api.history() }.getOrNull() ?: return
+        val now = java.time.OffsetDateTime.now()
+        var todayCount = 0
+        var todayTotal = 0.0
+        var weekTotal = 0.0
+        history.rows.forEach { row ->
+            val date = app.ventas365.market.OrderDate.parse(row.deliveredAt) ?: return@forEach
+            val amount = (row.deliveryFee ?: 0.0) + (row.tip ?: 0.0)
+            if (date.isAfter(now.minusDays(7))) weekTotal += amount
+            if (date.atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate() == java.time.LocalDate.now()) {
+                todayCount += 1
+                todayTotal += amount
+            }
+        }
+        earnings = Triple(todayCount, todayTotal, weekTotal)
+    }
+
+    suspend fun refresh() {
+        val location = lastLocation(context)
+        val newMine = runCatching { api.myJobs(location?.first, location?.second) }
+            .onFailure { if ((it as? CourierException)?.code == "SESION_VENCIDA") onCourierChange(null) }
+            .getOrNull() ?: mine
+        val fresh = if (courier.isAvailable) runCatching { api.availableJobs(location?.first, location?.second) }.getOrNull() ?: available else emptyList()
+        diff(fresh, newMine)
+        mine = newMine
+        available = fresh
+    }
+
+    LaunchedEffect(Unit) {
+        photoUrl = api.myPhotoUrl()
+        loadEarnings()
+    }
     // Al día cada 15 segundos (el turno en segundo plano avisa con la app cerrada).
     LaunchedEffect(courier.isAvailable) {
         while (true) {
@@ -305,12 +432,29 @@ private fun CourierDashboard(
         CourierJobDetail(openJob, api, text, onBack = { openJobId = null }) { newId, message ->
             scope.launch {
                 refresh()
+                loadEarnings()
                 if (newId != null) openJobId = newId
-                message?.let { notice(it) }
+                message?.takeIf { it.isNotBlank() }?.let { notice(it) }
                 if (mine.none { it.id == openJobId }) openJobId = null
             }
         }
         return
+    }
+    BackHandler { onNavigate(null) }
+
+    fun toggleShift() {
+        busy = true
+        scope.launch {
+            val on = !courier.isAvailable
+            val location = lastLocation(context)
+            runCatching { api.setAvailability(on, location?.first, location?.second) }
+                .onSuccess { updated ->
+                    onCourierChange(updated)
+                    if (on) api.shiftConfig()?.let(onStartShift) else onStopShift()
+                }
+                .onFailure { notice(it.message.orEmpty()) }
+            busy = false
+        }
     }
 
     Scaffold(
@@ -318,105 +462,201 @@ private fun CourierDashboard(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
-                val colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandGreen, selectedTextColor = BrandGreen, indicatorColor = BrandGreenTint)
+                val colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandOrange, selectedTextColor = BrandOrange, indicatorColor = BrandOrange.copy(alpha = 0.12f))
                 listOf(
-                    Triple(CourierTab.AVAILABLE, text.tabAvailable, Icons.Outlined.Radar),
-                    Triple(CourierTab.MINE, text.tabMine, Icons.Outlined.Inventory2),
+                    Triple(CourierTab.AVAILABLE, text.tabAvailable, Icons.Outlined.Inventory2),
+                    Triple(CourierTab.MINE, text.tabMine, Icons.AutoMirrored.Rounded.DirectionsBike),
+                    Triple(CourierTab.ACTIVITY, text.activity, Icons.Outlined.Notifications),
                     Triple(CourierTab.HISTORY, text.history, Icons.Outlined.History),
                     Triple(CourierTab.PROFILE, text.profile, Icons.Outlined.Person),
                 ).forEach { (item, label, icon) ->
+                    val badge = when (item) {
+                        CourierTab.AVAILABLE -> if (courier.isAvailable) available.size else 0
+                        CourierTab.MINE -> mine.size
+                        CourierTab.ACTIVITY -> unseen
+                        else -> 0
+                    }
                     NavigationBarItem(
                         selected = tab == item,
-                        onClick = { tab = item },
-                        icon = {
-                            if (item == CourierTab.MINE && mine.isNotEmpty()) BadgedBox(badge = { Badge { Text("${mine.size}") } }) { Icon(icon, null) } else Icon(icon, null)
+                        onClick = {
+                            tab = item
+                            if (item == CourierTab.ACTIVITY) unseen = 0
                         },
-                        label = { Text(label) },
+                        icon = { if (badge > 0) BadgedBox(badge = { Badge { Text("$badge") } }) { Icon(icon, null) } else Icon(icon, null) },
+                        label = { Text(label, maxLines = 1) },
                         colors = colors,
                     )
                 }
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // Cabecera: saludo, conectar/desconectar e inicio de la app.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onExit) { Icon(Icons.Rounded.Home, text.appHome, tint = Ink) }
-                Text(courier.firstName.ifBlank { text.title }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-                Row(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(if (courier.isAvailable) BrandGreen else Color(0xFFE2E2DC))
-                        .clickable(enabled = !busy && !courier.isSuspended) {
-                            busy = true
-                            scope.launch {
-                                val on = !courier.isAvailable
-                                val place = lastLocation(context)
-                                runCatching { api.setAvailability(on, place?.first, place?.second) }
-                                    .onSuccess { updated ->
-                                        onCourierChange(updated)
-                                        if (on) api.shiftConfig()?.let(onStartShift) else onStopShift()
-                                    }
-                                    .onFailure { notice(it.message.orEmpty()) }
-                                busy = false
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (courier.isAvailable) Color.White else Ink, modifier = Modifier.size(16.dp))
-                    Text(if (courier.isAvailable) text.online else text.offline, fontWeight = FontWeight.Bold, color = if (courier.isAvailable) Color.White else Ink)
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxSize()) {
+                val title = when (tab) {
+                    CourierTab.AVAILABLE -> "${text.tabAvailable} · ${place.flag} ${place.countryName}"
+                    CourierTab.MINE -> text.tabMine
+                    CourierTab.ACTIVITY -> text.activity
+                    CourierTab.HISTORY -> text.history
+                    CourierTab.PROFILE -> text.profile
                 }
-            }
-            if (courier.isSuspended) Text(text.suspended, color = SaleRed, modifier = Modifier.padding(horizontal = 16.dp))
-            when (tab) {
-                CourierTab.AVAILABLE -> when {
-                    !courier.isAvailable -> CenteredMessage(text.offlineTitle, text.offlineBody)
-                    available.isEmpty() -> CenteredMessage(text.waitingTitle, text.waitingBody)
-                    else -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(available, key = { it.kind + it.id }) { job ->
-                            JobCard(job, text) {
-                                Button(
-                                    enabled = !busy,
-                                    onClick = {
-                                        busy = true
-                                        scope.launch {
-                                            val place = lastLocation(context)
-                                            runCatching { api.take(job, place?.first, place?.second) }
-                                                .onSuccess {
-                                                    notice(text.taken)
-                                                    refresh()
-                                                    tab = CourierTab.MINE
-                                                }
-                                                .onFailure { notice(it.message.orEmpty()); refresh() }
-                                            busy = false
+                CourierTopBar(title, text.language, onNavigate)
+                when (tab) {
+                    CourierTab.AVAILABLE -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        // Tarjeta del domiciliario: foto, nombre, estado e interruptor del turno.
+                        item {
+                            Card {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Box {
+                                        RemoteImage(photoUrl, Modifier.size(56.dp).clip(CircleShape), Icons.Outlined.Person)
+                                        if (courier.isAvailable) {
+                                            Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(BrandGreen))
                                         }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(text.take) }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(courier.firstName.ifBlank { courier.fullName }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                        Text(if (courier.isAvailable) text.online else text.offline, fontSize = 16.sp, color = if (courier.isAvailable) BrandGreen else InkMuted)
+                                    }
+                                    Switch(
+                                        checked = courier.isAvailable,
+                                        onCheckedChange = { if (!busy && !courier.isSuspended) toggleShift() },
+                                        enabled = !courier.isSuspended,
+                                        colors = SwitchDefaults.colors(checkedTrackColor = BrandGreen),
+                                    )
+                                }
+                                Text(if (courier.isAvailable) text.onlineHint else text.offlineHint, fontSize = 14.sp, color = InkMuted)
+                                if (courier.isSuspended) Text(text.suspended, color = SaleRed, fontSize = 14.sp)
+                            }
+                        }
+                        // Ganancias de hoy y de los últimos 7 días.
+                        earnings?.let { (count, today, week) ->
+                            item {
+                                Card {
+                                    Row {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(text.earnedToday, fontSize = 14.sp, color = InkMuted)
+                                            Text(Money.format(today), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                            Text(text.deliveriesCount(count), fontSize = 13.sp, color = InkMuted)
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(text.earnedWeek, fontSize = 14.sp, color = InkMuted)
+                                            Text(Money.format(week), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = BrandGreen)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(text.availableNear, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Rounded.NearMe, null, tint = BrandGreen, modifier = Modifier.size(16.dp))
+                                        Text(if (es) "en ${place.city ?: "tu ciudad"}" else "in ${place.city ?: "your city"}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = BrandGreen)
+                                    }
+                                }
+                                Text(text.availableCount(available.size), fontSize = 15.sp, color = InkMuted, modifier = Modifier.padding(top = 6.dp))
+                            }
+                        }
+                        when {
+                            !courier.isAvailable -> item { EmptyCard(Icons.Rounded.PowerSettingsNew, text.offlineTitle, text.offlineBody, text.goOnline) { toggleShift() } }
+                            available.isEmpty() -> item { EmptyCard(Icons.Outlined.NotificationsActive, text.waitingTitle, text.noAvailable) }
+                            else -> items(available, key = { it.kind + it.id }) { job ->
+                                JobCard(job, text) {
+                                    Button(
+                                        enabled = !busy,
+                                        onClick = {
+                                            busy = true
+                                            scope.launch {
+                                                val location = lastLocation(context)
+                                                runCatching { api.take(job, location?.first, location?.second) }
+                                                    .onSuccess {
+                                                        notice(text.taken)
+                                                        refresh()
+                                                        tab = CourierTab.MINE
+                                                    }
+                                                    .onFailure { notice(it.message.orEmpty()); refresh() }
+                                                busy = false
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(text.take) }
+                                }
                             }
                         }
                     }
-                }
-                CourierTab.MINE -> if (mine.isEmpty()) {
-                    CenteredMessage(text.noMineTitle, text.noMineBody)
-                } else {
-                    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(mine, key = { it.kind + it.id }) { job ->
-                            Box(Modifier.clickable { openJobId = job.id }) { JobCard(job, text) {} }
+                    CourierTab.MINE -> if (mine.isEmpty()) {
+                        Box(Modifier.padding(16.dp)) {
+                            EmptyCard(Icons.AutoMirrored.Rounded.DirectionsBike, text.noMineTitle, text.noMineBody, text.seeAvailable) { tab = CourierTab.AVAILABLE }
+                        }
+                    } else {
+                        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(mine, key = { it.kind + it.id }) { job ->
+                                Box(Modifier.clickable { openJobId = job.id }) {
+                                    JobCard(job, text) { Text(phaseLabel(job, text), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BrandGreen) }
+                                }
+                            }
+                        }
+                    }
+                    CourierTab.ACTIVITY -> if (activity.isEmpty()) {
+                        Box(Modifier.padding(16.dp)) { EmptyCard(Icons.Outlined.NotificationsActive, text.noActivityTitle, text.noActivityBody) }
+                    } else {
+                        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
+                            item {
+                                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White)) {
+                                    activity.forEach { event ->
+                                        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Box(Modifier.padding(top = 5.dp).size(10.dp).clip(CircleShape).background(event.tone))
+                                            Text(event.text, fontSize = 15.sp, color = Ink, modifier = Modifier.weight(1f))
+                                            Text(
+                                                java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(event.at)),
+                                                fontSize = 12.sp,
+                                                color = InkMuted,
+                                            )
+                                        }
+                                        HorizontalDivider(Modifier.padding(start = 36.dp), color = Color.Black.copy(alpha = 0.06f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CourierTab.HISTORY -> CourierHistoryScreen(api, text)
+                    CourierTab.PROFILE -> CourierProfile(courier, photoUrl, text) {
+                        scope.launch {
+                            onStopShift()
+                            api.logout()
+                            onCourierChange(null)
                         }
                     }
                 }
-                CourierTab.HISTORY -> CourierHistoryScreen(api, text)
-                CourierTab.PROFILE -> CourierProfile(courier, text) {
-                    scope.launch {
-                        onStopShift()
-                        api.logout()
-                        onCourierChange(null)
-                    }
-                }
             }
+            app.ventas365.SupportFloatingButton(text.language, BrandGreen, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+        }
+    }
+}
+
+/** En qué paso va un pedido del domiciliario. */
+private fun phaseLabel(job: CourierJob, text: CourierText): String = when (job.phase) {
+    JobPhase.PICKUP -> text.stepPickup
+    JobPhase.LEAVE -> text.stepLeave
+    JobPhase.DELIVER -> text.stepDeliver
+}
+
+/** Estado vacío: ícono en círculo verde claro, título, texto y acción opcional. */
+@Composable
+private fun EmptyCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(72.dp).clip(CircleShape).background(BrandGreenTint), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = BrandGreen, modifier = Modifier.size(30.dp))
+        }
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center)
+        Text(body, fontSize = 15.sp, color = InkMuted, textAlign = TextAlign.Center)
+        if (action != null && onAction != null) {
+            Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = BrandGreen)) { Text(action) }
         }
     }
 }
@@ -678,9 +918,10 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun CourierProfile(courier: Courier, text: CourierText, onSignOut: () -> Unit) {
+private fun CourierProfile(courier: Courier, photoUrl: String?, text: CourierText, onSignOut: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card {
+            RemoteImage(photoUrl, Modifier.size(88.dp).clip(CircleShape), Icons.Outlined.Person)
             Text(courier.fullName, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
             courier.email?.let { Text(it, fontSize = 14.sp, color = InkMuted) }
             courier.phone?.let { Text(it, fontSize = 14.sp, color = InkMuted) }

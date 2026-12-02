@@ -298,6 +298,14 @@ class CourierApi(context: Context, private val language: AppLanguage) {
         return result.sentTo
     }
 
+    @Serializable
+    private data class FilesResult(val photoUrl: String? = null)
+
+    /** Foto del domiciliario (URL firmada, se renueva al entrar). */
+    suspend fun myPhotoUrl(): String? = runCatching {
+        Supabase.invoke(FilesResult.serializer(), "market-courier-files", buildJsonObject { put("action", "mine"); put("token", requireToken()) }).photoUrl
+    }.getOrNull()
+
     /** Configuración del turno en segundo plano (CourierService: ubicación y avisos). */
     fun shiftConfig(): ShiftConfig? = token?.let {
         ShiftConfig(it, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, if (language == AppLanguage.EN) "en" else "es")
