@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -287,6 +289,8 @@ fun ProductDetailSheet(product: MarketProduct, store: MarketStore, state: Market
     val addonQuantities = remember(product.id) { mutableStateMapOf<String, Int>() }
     var quantity by remember(product.id) { mutableIntStateOf(1) }
     var justAdded by remember(product.id) { mutableStateOf(false) }
+    var sharing by remember(product.id) { mutableStateOf(false) }
+    if (sharing) ShareProductSheet(product, store, text) { sharing = false }
 
     LaunchedEffect(product.id) {
         ingredients = MarketApi.ingredients(store.storeId, product.code)
@@ -319,6 +323,8 @@ fun ProductDetailSheet(product: MarketProduct, store: MarketStore, state: Market
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 HeartButton(state.favorites.isFavorite(product.code, store.storeId), 40.dp) { state.favorites.toggle(product.code, store.storeId) }
+                // Compartir el producto: WhatsApp, la hoja del sistema o el enlace.
+                ShareIconButton(text.pick("Compartir", "Share")) { sharing = true }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, text.close, tint = Ink) }
             }
@@ -490,6 +496,10 @@ fun ExclusionNote(line: CartLine, text: MarketText) {
 fun CartScreen(state: MarketState) {
     val text = state.text
     val cart = state.cart
+    var sharing by remember { mutableStateOf<StoreCart?>(null) }
+    sharing?.let { storeCart ->
+        ShareCartSheet(storeCart, state.session.customer?.fullName, text) { sharing = null }
+    }
     if (cart.carts.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(Icons.Outlined.ShoppingCart, null, tint = InkMuted, modifier = Modifier.size(40.dp))
@@ -528,6 +538,15 @@ fun CartScreen(state: MarketState) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("${text.continueOrder} · ${storeCart.itemCount}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                // Que otra persona lo revise y lo pida (enlace /c/<id>).
+                OutlinedButton(
+                    onClick = { sharing = storeCart },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                ) {
+                    Icon(Icons.Rounded.Share, null, tint = Ink, modifier = Modifier.size(18.dp))
+                    Text("  " + text.pick("Compartir pedido", "Share order"), color = Ink, fontWeight = FontWeight.SemiBold)
                 }
                 TextButton(onClick = { cart.clear(storeCart.storeId) }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Delete, null, tint = SaleRed, modifier = Modifier.size(18.dp))

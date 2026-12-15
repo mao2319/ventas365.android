@@ -42,6 +42,19 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Productos y pedidos compartidos del Market: ventas365.app/c/… y
+                 /tiendas/… se abren en la app cuando el dominio está verificado
+                 (falta publicar /.well-known/assetlinks.json con la huella de
+                 la firma). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="ventas365.app" />
+                <data android:pathPrefix="/c/" />
+                <data android:pathPrefix="/tiendas/" />
+            </intent-filter>
         </activity>
 
         <service

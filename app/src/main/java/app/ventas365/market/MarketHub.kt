@@ -220,6 +220,8 @@ fun MarketHub(language: AppLanguage, onLanguage: (AppLanguage) -> Unit, onNaviga
     state.detail?.let { (product, store) ->
         ProductDetailSheet(product, store, state) { state.detail = null }
     }
+    // Productos y pedidos compartidos que llegan por enlace.
+    MarketLinkHandler(state)
 }
 
 @Composable

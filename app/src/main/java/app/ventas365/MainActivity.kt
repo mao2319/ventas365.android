@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity(), WebHost {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         requestedSection = sectionFrom(intent)
+        openSharedLink(intent)
         setContent {
             Ventas365Theme {
                 var section by rememberSaveable { mutableStateOf<Section?>(null) }
@@ -132,6 +133,15 @@ class MainActivity : ComponentActivity(), WebHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         sectionFrom(intent)?.let { requestedSection = it }
+        openSharedLink(intent)
+    }
+
+    /** Producto o pedido compartido (ventas365.app/tiendas/…?producto=…, /c/…): abre el Market. */
+    private fun openSharedLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val link = app.ventas365.market.ShareLinks.parse(intent.data) ?: return
+        app.ventas365.market.MarketLinkInbox.pending = link
+        requestedSection = Section.MARKET
     }
 
     private fun sectionFrom(intent: Intent?): Section? =
